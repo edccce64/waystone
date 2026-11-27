@@ -1,6 +1,6 @@
 {
 	"name": "waystone",
-	"version": "0.4.2",
+	"version": "0.5.0",
 	"description": "Memory for the pi coding agent: plain-markdown memory, a hard context budget, KV-cache-stable injection and an audit trail, with qmd-backed search",
 	"main": "index.ts",
 	"type": "module",
@@ -47,7 +47,7 @@
 		"test": "bun test test/unit.test.ts",
 		"test:e2e": "npx tsx test/e2e.ts",
 		"test:eval": "bun test/eval-recall.ts",
-		"test:checks": "npx tsx test/audit.check.ts && npx tsx test/fixes.check.ts && npx tsx test/project.check.ts && npx tsx test/seed.check.ts && npx tsx test/wiring.check.ts"
+		"test:checks": "npx tsx test/audit.check.ts && npx tsx test/fixes.check.ts && npx tsx test/project.check.ts && npx tsx test/seed.check.ts && npx tsx test/triggers.check.ts && npx tsx test/wiring.check.ts"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.4.0",

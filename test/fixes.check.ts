@@ -271,9 +271,15 @@ await check("a project seed is not applied in another repository", async () => {
 await check("a wiki page that is too long is refused", async () => {
 	const result = await tools
 		.get("memory_write")
-		?.execute("call-1", { target: "wiki", topic: "too-long", content: "x".repeat(25_000) }, null, null, {
-			sessionManager: { getSessionId: () => "test-session" },
-		} as any);
+		?.execute(
+			"call-1",
+			{ target: "wiki", reuse: "test reuse condition", topic: "too-long", content: "x".repeat(25_000) },
+			null,
+			null,
+			{
+				sessionManager: { getSessionId: () => "test-session" },
+			} as any,
+		);
 	assert.ok(result?.isError, "the write should be refused");
 	assert.equal(fs.existsSync(path.join(memoryDir, "wiki", "too-long.md")), false);
 });
@@ -337,9 +343,15 @@ await check("a section that was cut off is reported as cut off", () => {
 await check("a reserved Windows file name is refused", async () => {
 	const result = await tools
 		.get("memory_write")
-		?.execute("call-2", { target: "topic", topic: "con", content: "reserved" }, null, null, {
-			sessionManager: { getSessionId: () => "test-session" },
-		} as any);
+		?.execute(
+			"call-2",
+			{ target: "topic", reuse: "test reuse condition", topic: "con", content: "reserved" },
+			null,
+			null,
+			{
+				sessionManager: { getSessionId: () => "test-session" },
+			} as any,
+		);
 	assert.ok(result?.isError, "the write should be refused");
 	assert.equal(fs.existsSync(path.join(memoryDir, "topics", "con.md")), false);
 });

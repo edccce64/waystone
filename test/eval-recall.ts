@@ -65,74 +65,89 @@ const CORPUS: MemoryEntry[] = [
 		target: "long_term",
 		content:
 			"#decision [[database-choice]] Chose PostgreSQL for all backend services. Evaluated MySQL and MongoDB but PostgreSQL won for JSON support and reliability.",
+		reuse: "test reuse condition",
 	},
 	{
 		target: "long_term",
 		content:
 			"#decision [[auth-strategy]] Using JWT tokens with refresh rotation. Access tokens expire in 15 minutes, refresh tokens in 7 days.",
+		reuse: "test reuse condition",
 	},
 	{
 		target: "long_term",
 		content: "#preference [[editor]] User prefers Neovim with LazyVim config. Does not use VS Code.",
+		reuse: "test reuse condition",
 	},
 	{
 		target: "long_term",
 		content:
 			"#decision [[deployment]] Deploying to Fly.io for production. Staging runs on Railway. Considered Render but latency was worse.",
+		reuse: "test reuse condition",
 	},
 	{
 		target: "long_term",
 		content:
 			"#preference [[language]] Primary language is TypeScript. Uses Bun as runtime, not Node. Avoids Python for backend work.",
+		reuse: "test reuse condition",
 	},
 	{
 		target: "long_term",
 		content:
 			"#decision [[css-framework]] Using Tailwind CSS v4. No component library — building custom components. Rejected shadcn for this project.",
+		reuse: "test reuse condition",
 	},
 	{
 		target: "long_term",
 		content:
 			"#lesson [[api-versioning]] API versioning via URL prefix (/v1/, /v2/) not headers. Learned this after header-based versioning caused CDN cache issues.",
+		reuse: "test reuse condition",
 	},
 	{
 		target: "long_term",
 		content:
 			"#preference [[testing]] Prefers integration tests over unit tests. Uses Playwright for e2e. Vitest for unit/integration when needed.",
+		reuse: "test reuse condition",
 	},
 	{
 		target: "long_term",
 		content:
 			"#decision [[state-management]] Using Zustand for client state. No Redux. Server state via TanStack Query.",
+		reuse: "test reuse condition",
 	},
 	{
 		target: "long_term",
 		content:
 			"#preference [[git-workflow]] Uses trunk-based development. Short-lived feature branches, squash merges to main. No release branches.",
+		reuse: "test reuse condition",
 	},
 	{
 		target: "long_term",
 		content:
 			"#decision [[email-provider]] SendGrid for transactional email. Resend was considered but SendGrid had better deliverability in testing.",
+		reuse: "test reuse condition",
 	},
 	{
 		target: "long_term",
 		content:
 			"#lesson [[caching]] Redis for session cache and rate limiting. Tried in-memory caching first but it didn't survive deploys on Fly.io.",
+		reuse: "test reuse condition",
 	},
 	{
 		target: "long_term",
 		content: "#preference [[color-scheme]] User prefers dark mode in all tools. Terminal theme is Catppuccin Mocha.",
+		reuse: "test reuse condition",
 	},
 	{
 		target: "long_term",
 		content:
 			"#decision [[monitoring]] Using Grafana Cloud for metrics and Sentry for error tracking. PagerDuty for on-call alerts.",
+		reuse: "test reuse condition",
 	},
 	{
 		target: "long_term",
 		content:
 			"#decision [[file-storage]] S3-compatible storage via Cloudflare R2. Cheaper than AWS S3 for egress. Images served through Cloudflare CDN.",
+		reuse: "test reuse condition",
 	},
 
 	// Daily logs — recent

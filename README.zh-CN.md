@@ -79,13 +79,45 @@ npm install -g @tobilu/qmd      # or: bun install -g https://github.com/tobi/qmd
 
 | 工具 | 用途 |
 |---|---|
-| `memory_write` | 往 `MEMORY.md`、项目层、每日日志、主题笔记或 wiki 页面写一条；`overwrite` 模式会替换整个文件。 |
+| `memory_write` | 往 `MEMORY.md`、项目层、每日日志、主题笔记或 wiki 页面写一条；`overwrite` 模式会替换整个文件。长期层（`long_term`、`topic`、`wiki`）还要传 `reuse`。 |
 | `memory_read` | 读取某个记忆文件，或列出每日日志、wiki 页面、主题笔记和会话摘要。 |
 | `memory_search` | 用 qmd 检索全部记忆文件：`keyword`、`semantic` 或 `deep`。 |
 | `memory_forget` | 删除匹配某个字符串的条目，删除前先写一份恢复记录。 |
 | `memory_restore` | 用恢复 ID 撤销一次 `memory_forget`。 |
 | `scratchpad` | 添加、勾选、取消勾选、清空或列出清单项。 |
 | `memory_status` | 报告文件位置、qmd 与集合状态、嵌入是否就绪，以及当前生效的配置。 |
+
+## 复用条件
+
+写 `long_term`、`topic` 或 `wiki` 时必须传 `reuse`：一句话说明这条记忆什么时候会再次用到。不传就拒绝写入。
+
+```json
+{ "target": "long_term", "content": "#preference 用户偏好深色主题。", "reuse": "选界面主题或写 CSS 时" }
+```
+
+复用条件会作为 `复用条件：…` 追加到条目末尾，检索时能命中。
+
+这条规则的原因：长期记忆每个会话都要付上下文成本。写不出复用条件的条目就是一次性记录，一次性记录属于每日日志，在没人读那天之前不花钱。
+
+`daily` 与 `project` 写入不需要 `reuse`。
+
+## 项目记忆触发词
+
+项目事实不必一直躺在注入的上下文里。把它们放进项目自己的记忆文件，再在 `~/.pi/agent/memory/projects.json` 里写上你会用的说法：
+
+```json
+{
+  "projects": [
+    {
+      "name": "Demo",
+      "keywords": ["demo", "演示项目"],
+      "files": ["C:/work/demo/.pi/memory/MEMORY.md"]
+    }
+  ]
+}
+```
+
+用户的话里出现关键词时，这些文件会被读进来，以会话消息的形式注入一次。系统提示不动，前缀缓存仍然成立。设 `PI_MEMORY_NO_PROJECT_TRIGGERS=1` 可关闭。
 
 ## 工作原理
 
@@ -112,6 +144,7 @@ npm install -g @tobilu/qmd      # or: bun install -g https://github.com/tobi/qmd
 | `PI_MEMORY_QMD_SEARCH_TIMEOUT_MS` | 正整数 | `60000` | 一次显式 `memory_search` 的超时。 |
 | `PI_MEMORY_EMBED_PROBE_TIMEOUT_MS` | 正整数 | `15000` | `memory_status` 探测嵌入是否就绪的超时。 |
 | `PI_MEMORY_NO_SEARCH` | `1` | 未设置 | 在 `per-turn` 模式下跳过每轮自动检索。 |
+| `PI_MEMORY_NO_PROJECT_TRIGGERS` | `1` | 未设置 | 即使命中触发词也不注入项目记忆文件。 |
 | `PI_MEMORY_EXIT_SUMMARY` | `0`、`off`、`false`、`no` | 未设置（启用） | 真正退出时是否写退出摘要。 |
 | `PI_MEMORY_EXIT_SUMMARY_MODEL` | `provider/model-id` | 未设置（会话模型） | 写退出摘要所用的模型。 |
 | `PI_MEMORY_EXIT_SUMMARY_REASONING_EFFORT` | `minimal`、`low`、`medium`、`high`、`xhigh`、`max`、`none`、`off` | `low` | 该次调用的推理强度。 |

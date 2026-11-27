@@ -4,6 +4,27 @@ All notable changes to this project are documented here. The format is loosely
 based on [Keep a Changelog](https://keepachangelog.com/), and this project
 follows [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-11-28
+
+### Added
+
+- Project memory triggers: `~/.pi/agent/memory/projects.json` maps keywords to
+  project memory files. When a prompt names a project, those files are read and
+  injected once as a session message. The system prompt stays byte-identical, so
+  the prefix cache still holds. `PI_MEMORY_NO_PROJECT_TRIGGERS=1` turns it off.
+- Reuse conditions on durable writes: `memory_write` into `long_term`, `topic`
+  or `wiki` now takes a `reuse` parameter. Without it the write is refused,
+  because an entry with no reuse condition is a one-off note and does not
+  belong in a tier that every session pays for. The condition is stored as
+  `复用条件：…`. `daily` and `project` writes are unaffected.
+- `test/triggers.check.ts`: checks for both features, runnable with
+  `npx tsx` so they do not need bun. Added to `npm run test:checks`.
+
+### Changed
+
+- The bun unit suite and the tsx check suites now pass a `reuse` value on
+  durable writes.
+
 ## [Unreleased]
 
 ### Added

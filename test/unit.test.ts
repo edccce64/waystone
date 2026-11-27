@@ -31,18 +31,22 @@ import {
 	ensureDirs,
 	ensureQmdEmbed,
 	forgetBlocks,
+	formatProjectMemoryBlock,
 	getEmbedProbeTimeoutMs,
 	getExitSummaryReasoningEffort,
 	getExitSummaryTimeoutMs,
 	getQmdSearchTimeoutMs,
 	isExitSummaryEmpty,
 	isExitSummaryEnabled,
+	matchProjectTriggers,
 	nowTimestamp,
+	parseProjectTriggers,
 	parseScratchpad,
 	probeEmbeddings,
 	qmdCollectionInstructions,
 	qmdInstallInstructions,
 	readFileSafe,
+	readProjectMemory,
 	resolveMemoryDir,
 	resolveQmdJsPath,
 	runQmdSearch,
@@ -54,6 +58,7 @@ import {
 	serializeScratchpad,
 	shortSessionId,
 	todayStr,
+	validateDurableWrite,
 	yesterdayStr,
 } from "../index.js";
 
@@ -804,7 +809,7 @@ describe("memory_write tool", () => {
 		const ctx = createMockCtx();
 		const result = await tools.memory_write.execute(
 			"call1",
-			{ target: "long_term", content: "User likes cats" },
+			{ target: "long_term", content: "User likes cats", reuse: "test reuse condition" },
 			null,
 			null,
 			ctx,
@@ -823,7 +828,7 @@ describe("memory_write tool", () => {
 		const ctx = createMockCtx();
 		const result = await tools.memory_write.execute(
 			"call1",
-			{ target: "long_term", content: "New fact" },
+			{ target: "long_term", content: "New fact", reuse: "test reuse condition" },
 			null,
 			null,
 			ctx,
@@ -840,7 +845,7 @@ describe("memory_write tool", () => {
 		const ctx = createMockCtx();
 		const result = await tools.memory_write.execute(
 			"call1",
-			{ target: "long_term", content: "Brand new", mode: "overwrite" },
+			{ target: "long_term", content: "Brand new", reuse: "test reuse condition", mode: "overwrite" },
 			null,
 			null,
 			ctx,
@@ -880,14 +885,26 @@ describe("memory_write tool", () => {
 
 	test("includes session ID in metadata comment", async () => {
 		const ctx = createMockCtx("mysession12345678");
-		await tools.memory_write.execute("call1", { target: "long_term", content: "Test" }, null, null, ctx);
+		await tools.memory_write.execute(
+			"call1",
+			{ target: "long_term", content: "Test", reuse: "test reuse condition" },
+			null,
+			null,
+			ctx,
+		);
 		const content = fs.readFileSync(path.join(tmpDir, "MEMORY.md"), "utf-8");
 		expect(content).toContain("[mysessio]"); // first 8 chars
 	});
 
 	test("includes timestamp in metadata comment", async () => {
 		const ctx = createMockCtx();
-		await tools.memory_write.execute("call1", { target: "long_term", content: "Test" }, null, null, ctx);
+		await tools.memory_write.execute(
+			"call1",
+			{ target: "long_term", content: "Test", reuse: "test reuse condition" },
+			null,
+			null,
+			ctx,
+		);
 		const content = fs.readFileSync(path.join(tmpDir, "MEMORY.md"), "utf-8");
 		// Should have a timestamp like "2026-02-15 10:30:00"
 		expect(content).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/);
@@ -898,7 +915,7 @@ describe("memory_write tool", () => {
 		const ctx = createMockCtx();
 		const result = await tools.memory_write.execute(
 			"call1",
-			{ target: "long_term", content: "New" },
+			{ target: "long_term", content: "New", reuse: "test reuse condition" },
 			null,
 			null,
 			ctx,
@@ -1971,7 +1988,7 @@ describe("KV cache stability: memory snapshot", () => {
 
 		await tools.memory_write.execute(
 			"tc1",
-			{ target: "long_term", content: "NEW_FACT_ABOUT_X", mode: "append" },
+			{ target: "long_term", content: "NEW_FACT_ABOUT_X", reuse: "test reuse condition", mode: "append" },
 			null,
 			null,
 			createMockCtx(),
@@ -1993,7 +2010,7 @@ describe("KV cache stability: memory snapshot", () => {
 
 		await tools.memory_write.execute(
 			"tc1",
-			{ target: "long_term", content: "NEW_FACT_ABOUT_X", mode: "append" },
+			{ target: "long_term", content: "NEW_FACT_ABOUT_X", reuse: "test reuse condition", mode: "append" },
 			null,
 			null,
 			createMockCtx(),
@@ -2573,4 +2590,152 @@ describe("probeEmbeddings", () => {
 		}) as any);
 		expect(await probeEmbeddings()).toBe("unknown");
 	}, 10_000);
+});
+
+// ---------------------------------------------------------------------------
+// Project triggers
+// ---------------------------------------------------------------------------
+
+describe("project triggers", () => {
+	test("parses projects.json entries", () => {
+		const triggers = parseProjectTriggers(
+			JSON.stringify({
+				version: 2,
+				projects: [
+					{ name: "Demo", keywords: ["Demo", "demo"], files: ["C:/mem/demo.md"] },
+					{ name: "Bots", keywords: ["BOT"], files: [] },
+					{ name: "Broken", files: ["x.md"] },
+				],
+			}),
+		);
+		expect(triggers.length).toBe(2);
+		expect(triggers[0].name).toBe("Demo");
+		expect(triggers[0].keywords).toEqual(["Demo", "demo"]);
+		expect(triggers[1].name).toBe("Bots");
+	});
+
+	test("returns an empty list for malformed json", () => {
+		expect(parseProjectTriggers("{not json")).toEqual([]);
+		expect(parseProjectTriggers("{}")).toEqual([]);
+	});
+
+	test("matches keywords case-insensitively anywhere in the prompt", () => {
+		const triggers = parseProjectTriggers(
+			JSON.stringify({ projects: [{ name: "Demo", keywords: ["Demo", "LANTERN"], files: [] }] }),
+		);
+		expect(matchProjectTriggers("继续Demo的开发", triggers).length).toBe(1);
+		expect(matchProjectTriggers("继续 demo 的开发", triggers).length).toBe(1);
+		expect(matchProjectTriggers("做点别的", triggers).length).toBe(0);
+		expect(matchProjectTriggers("   ", triggers).length).toBe(0);
+	});
+
+	test("reads project memory files, skips missing ones and caps the length", () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "waystone-proj-"));
+		try {
+			const present = path.join(dir, "present.md");
+			fs.writeFileSync(present, "# Project\n\nsome facts", "utf-8");
+			const trigger = { name: "P", keywords: ["p"], files: [present, path.join(dir, "missing.md")] };
+			const body = readProjectMemory(trigger);
+			expect(body).toContain("some facts");
+			expect(body).toContain(present);
+			expect(body).not.toContain("missing.md");
+			const capped = readProjectMemory(trigger, 10);
+			expect(capped.length).toBeLessThan(120);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("formats the injected block with the project name", () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "waystone-proj-"));
+		try {
+			const file = path.join(dir, "p.md");
+			fs.writeFileSync(file, "facts here", "utf-8");
+			const block = formatProjectMemoryBlock([{ name: "Demo", keywords: ["Demo"], files: [file] }]);
+			expect(block).toContain("项目记忆：Demo");
+			expect(block).toContain("facts here");
+			expect(block).toContain("不是用户本次发言");
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("an empty match produces no block", () => {
+		expect(formatProjectMemoryBlock([])).toBe("");
+	});
+});
+
+describe("durable write gate", () => {
+	test("rejects a durable write without a reuse condition", () => {
+		expect(validateDurableWrite("long_term", undefined)).toContain("reuse");
+		expect(validateDurableWrite("long_term", "  ")).toContain("reuse");
+		expect(validateDurableWrite("topic", undefined)).toContain("reuse");
+		expect(validateDurableWrite("wiki", undefined)).toContain("reuse");
+	});
+
+	test("allows durable writes with a reuse condition and non-durable targets without one", () => {
+		expect(validateDurableWrite("long_term", "when the user asks about design")).toBeNull();
+		expect(validateDurableWrite("daily", undefined)).toBeNull();
+		expect(validateDurableWrite("project", undefined)).toBeNull();
+	});
+
+	test("stamps the reuse condition onto the entry", () => {
+		expect(stampReuseCondition("body", "when asked")).toContain("复用条件：when asked");
+		expect(stampReuseCondition("body", undefined)).toBe("body");
+	});
+});
+
+describe("memory_write reuse gate", () => {
+	let tools: Record<string, any>;
+
+	beforeEach(() => {
+		setupTmpDir();
+		ensureDirs();
+		_setQmdAvailable(false);
+		const mockPi = createMockPi();
+		tools = mockPi.tools;
+		registerExtension(mockPi.pi as any);
+	});
+
+	afterEach(cleanupTmpDir);
+
+	test("rejects a long_term write without reuse and writes nothing", async () => {
+		const ctx = createMockCtx();
+		const result = await tools.memory_write.execute(
+			"call1",
+			{ target: "long_term", content: "one-off note" },
+			null,
+			null,
+			ctx,
+		);
+		expect(result.isError).toBe(true);
+		expect(result.content[0].text).toContain("reuse");
+		expect(fs.existsSync(path.join(tmpDir, "MEMORY.md"))).toBe(false);
+	});
+
+	test("accepts a long_term write with reuse and stamps it", async () => {
+		const ctx = createMockCtx();
+		await tools.memory_write.execute(
+			"call1",
+			{ target: "long_term", content: "durable fact", reuse: "when the user asks about it" },
+			null,
+			null,
+			ctx,
+		);
+		const content = fs.readFileSync(path.join(tmpDir, "MEMORY.md"), "utf-8");
+		expect(content).toContain("durable fact");
+		expect(content).toContain("复用条件：when the user asks about it");
+	});
+
+	test("still allows a daily write without reuse", async () => {
+		const ctx = createMockCtx();
+		const result = await tools.memory_write.execute(
+			"call1",
+			{ target: "daily", content: "today only" },
+			null,
+			null,
+			ctx,
+		);
+		expect(result.isError).toBeFalsy();
+	});
 });

@@ -74,10 +74,12 @@ import {
 	serializeScratchpad,
 	shortSessionId,
 	splitAuditBlocks,
+	stampReuseCondition,
 	TOPICS_DIR,
 	TRANSCRIPTS_DIR,
 	todayStr,
 	updateMemoryFile,
+	validateDurableWrite,
 	WIKI_DIR,
 	withMemoryLock,
 	writeRecoveryRecord,
@@ -643,10 +645,25 @@ export function registerTools(pi: ExtensionAPI) {
 					description: "Write mode for long_term and project targets. Default: 'append'. Daily always appends.",
 				}),
 			),
+			reuse: Type.Optional(
+				Type.String({
+					description:
+						"Required for long_term, topic and wiki: when this entry will be needed again. One sentence. Without it the write is rejected, because an entry that has no reuse condition does not belong in durable memory.",
+				}),
+			),
 		}),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			ensureDirs();
-			const { target, content, mode } = params;
+			const { target, mode } = params;
+			const reuseError = validateDurableWrite(target, params.reuse);
+			if (reuseError) {
+				return {
+					content: [{ type: "text", text: reuseError }],
+					isError: true,
+					details: { target, missing: "reuse" },
+				};
+			}
+			const content = stampReuseCondition(params.content, params.reuse);
 			const sid = shortSessionId(ctx.sessionManager.getSessionId());
 			const ts = nowTimestamp();
 

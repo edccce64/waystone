@@ -1026,3 +1026,144 @@ export function fileMtime(file: string): number {
 		return -1;
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Project triggers (projects.json)
+//
+// A trigger file maps user-facing names to the memory files that belong to a
+// project. The point is to keep project facts out of the always-injected
+// context and pull them in only when the user actually names the project.
+// ---------------------------------------------------------------------------
+
+/** One project entry from projects.json. */
+export interface ProjectTrigger {
+	name: string;
+	keywords: string[];
+	files: string[];
+}
+
+/** Maximum characters read from one project's memory files. */
+export const PROJECT_TRIGGER_MAX_CHARS = 2_500;
+
+/** Path of the trigger file inside the memory directory. */
+export function projectTriggersPath(): string {
+	return path.join(MEMORY_DIR, "projects.json");
+}
+
+/**
+ * Parse projects.json. Entries without a name or without keywords are skipped;
+ * a malformed file yields an empty list instead of throwing.
+ */
+export function parseProjectTriggers(text: string): ProjectTrigger[] {
+	let data: unknown;
+	try {
+		data = JSON.parse(text);
+	} catch {
+		return [];
+	}
+	const raw = (data as { projects?: unknown })?.projects;
+	if (!Array.isArray(raw)) return [];
+	const out: ProjectTrigger[] = [];
+	for (const entry of raw) {
+		if (!entry || typeof entry !== "object") continue;
+		const e = entry as { name?: unknown; keywords?: unknown; files?: unknown };
+		const name = typeof e.name === "string" ? e.name.trim() : "";
+		const keywords = Array.isArray(e.keywords)
+			? e.keywords.filter((k): k is string => typeof k === "string" && k.trim().length > 0).map((k) => k.trim())
+			: [];
+		const files = Array.isArray(e.files)
+			? e.files.filter((f): f is string => typeof f === "string" && f.trim().length > 0).map((f) => f.trim())
+			: [];
+		if (!name || keywords.length === 0) continue;
+		out.push({ name, keywords, files });
+	}
+	return out;
+}
+
+/** Read the trigger file. A missing or broken file yields an empty list. */
+export function readProjectTriggers(): ProjectTrigger[] {
+	const text = readFileSafe(projectTriggersPath());
+	if (!text) return [];
+	return parseProjectTriggers(text);
+}
+
+/**
+ * Match a prompt against the trigger keywords. Matching is case-insensitive
+ * substring matching; a keyword matches anywhere in the prompt.
+ */
+export function matchProjectTriggers(prompt: string, triggers: ProjectTrigger[]): ProjectTrigger[] {
+	if (!prompt.trim()) return [];
+	const haystack = prompt.toLowerCase();
+	const matched: ProjectTrigger[] = [];
+	for (const trigger of triggers) {
+		if (trigger.keywords.some((k) => haystack.includes(k.toLowerCase()))) {
+			matched.push(trigger);
+		}
+	}
+	return matched;
+}
+
+/**
+ * Read the memory files of one project. Missing files are skipped. The result
+ * is capped so a large project cannot flood the context.
+ */
+export function readProjectMemory(trigger: ProjectTrigger, maxChars = PROJECT_TRIGGER_MAX_CHARS): string {
+	const chunks: string[] = [];
+	let used = 0;
+	for (const file of trigger.files) {
+		if (used >= maxChars) break;
+		const content = readFileSafe(file);
+		if (!content?.trim()) continue;
+		const remaining = maxChars - used;
+		const piece = content.length > remaining ? `${content.slice(0, remaining)}\n…（已截断）` : content;
+		chunks.push(`### ${file}\n\n${piece}`);
+		used += piece.length;
+	}
+	return chunks.join("\n\n");
+}
+
+/**
+ * Format the injected block for matched projects.
+ */
+export function formatProjectMemoryBlock(matches: ProjectTrigger[]): string {
+	if (matches.length === 0) return "";
+	const parts: string[] = [];
+	for (const trigger of matches) {
+		const body = readProjectMemory(trigger);
+		if (!body.trim()) continue;
+		parts.push(`## 项目记忆：${trigger.name}\n\n${body}`);
+	}
+	if (parts.length === 0) return "";
+	return `以下是用户提到的项目相关的记忆文件内容。它们来自项目级记忆文件，不是用户本次发言。\n\n${parts.join("\n\n")}`;
+}
+
+// ---------------------------------------------------------------------------
+// Durable write gate
+//
+// Long-term memory is only worth its context cost when the entry will be
+// needed again. Requiring the caller to state the reuse condition makes a
+// one-off note impossible to smuggle into the durable tier.
+// ---------------------------------------------------------------------------
+
+/** Targets that hold durable, reusable knowledge. */
+export const DURABLE_TARGETS = ["long_term", "topic", "wiki"] as const;
+
+/**
+ * Validate a durable write. Returns an error message, or null when the write
+ * is allowed.
+ */
+export function validateDurableWrite(target: string, reuse: string | undefined): string | null {
+	if (!DURABLE_TARGETS.includes(target as (typeof DURABLE_TARGETS)[number])) return null;
+	if (reuse?.trim()) return null;
+	return (
+		`写入 ${target} 必须给出 reuse（这条记忆在什么情况下会再次用到）。` +
+		"写不出复用条件，说明它不该进长期记忆。请改写内容，或用 target: 'daily' 记当天的结论。"
+	);
+}
+
+/** Append the reuse condition to an entry so search can surface it. */
+export function stampReuseCondition(content: string, reuse: string | undefined): string {
+	const condition = reuse?.trim();
+	if (!condition) return content;
+	return `${content}\n\n复用条件：${condition}`;
+}

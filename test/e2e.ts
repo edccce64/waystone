@@ -424,6 +424,7 @@ async function testMemoryWriteAndRecall() {
 	await runTool("memory_write", {
 		target: "long_term",
 		content: "User lives in Seattle. User's favorite drink is tea.",
+		reuse: "test reuse condition",
 	});
 
 	// Verify file was written
@@ -515,7 +516,11 @@ async function testMemorySearchWithQmd() {
 	if (fs.existsSync(MEMORY_FILE)) fs.unlinkSync(MEMORY_FILE);
 
 	const token = `QMD_E2E_TOKEN_${Date.now()}`;
-	await runTool("memory_write", { target: "long_term", content: `Search token: ${token}` });
+	await runTool("memory_write", {
+		target: "long_term",
+		content: `Search token: ${token}`,
+		reuse: "test reuse condition",
+	});
 
 	const updated = runQmdUpdate();
 	assert(updated, "qmd update failed during search test");
@@ -559,6 +564,7 @@ async function testSelectiveInjection() {
 	await runTool("memory_write", {
 		target: "long_term",
 		content: `#decision [[database-choice]] We decided to use PostgreSQL (codename: ${token}) for all backend services.`,
+		reuse: "test reuse condition",
 	});
 
 	const updated = runQmdUpdate();
@@ -597,6 +603,7 @@ async function testTagsInSearch() {
 	await runTool("memory_write", {
 		target: "long_term",
 		content: `#preference [[editor-choice]] Always use vim for editing (ref: ${token}).`,
+		reuse: "test reuse condition",
 	});
 	const updated = runQmdUpdate();
 	assert(updated, "qmd update failed");

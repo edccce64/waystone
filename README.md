@@ -79,13 +79,45 @@ The six local tools (`memory_write`, `memory_forget`, `memory_restore`, `memory_
 
 | Tool | Purpose |
 |---|---|
-| `memory_write` | Write an entry to `MEMORY.md`, the project tier, a daily log, a topic note or a wiki page; `overwrite` mode replaces the file. |
+| `memory_write` | Write an entry to `MEMORY.md`, the project tier, a daily log, a topic note or a wiki page; `overwrite` mode replaces the file. Durable targets (`long_term`, `topic`, `wiki`) also take a `reuse` parameter. |
 | `memory_read` | Read a memory file, or list daily logs, wiki pages, topic notes and session digests. |
 | `memory_search` | Search all memory files with qmd: `keyword`, `semantic` or `deep`. |
 | `memory_forget` | Delete entries matching a string and write a recovery record first. |
 | `memory_restore` | Undo a `memory_forget` by its recovery ID. |
 | `scratchpad` | Add, check, uncheck, clear or list checklist items. |
 | `memory_status` | Report file locations, qmd and collection state, embedding readiness, and the active configuration. |
+
+## Reuse conditions
+
+`memory_write` into `long_term`, `topic` or `wiki` requires a `reuse` parameter: one sentence saying when the entry will be needed again. Without it the write is refused.
+
+```json
+{ "target": "long_term", "content": "#preference The user prefers dark mode.", "reuse": "when picking a UI theme or writing CSS" }
+```
+
+The condition is appended to the entry as `复用条件：…`, so search surfaces it.
+
+The rule exists because durable memory is paid for in every session. An entry with no reuse condition is a one-off note, and a one-off note belongs in the daily log, where it costs nothing until someone reads that day.
+
+`daily` and `project` writes need no `reuse`.
+
+## Project memory triggers
+
+Project facts do not have to sit in the always-injected context. Put them in per-project memory files and map them to the words you use, in `~/.pi/agent/memory/projects.json`:
+
+```json
+{
+  "projects": [
+    {
+      "name": "Demo",
+      "keywords": ["demo", "演示项目"],
+      "files": ["C:/work/demo/.pi/memory/MEMORY.md"]
+    }
+  ]
+}
+```
+
+When a prompt contains one of the keywords, the listed files are read and injected once as a session message. The system prompt is not touched, so the prefix cache still holds. Set `PI_MEMORY_NO_PROJECT_TRIGGERS=1` to turn this off.
 
 ## How it works
 
@@ -112,6 +144,7 @@ Every variable below exists in the code; nothing else is read.
 | `PI_MEMORY_QMD_SEARCH_TIMEOUT_MS` | positive integer | `60000` | Timeout for an explicit `memory_search`. |
 | `PI_MEMORY_EMBED_PROBE_TIMEOUT_MS` | positive integer | `15000` | Timeout for the `memory_status` embedding readiness probe. |
 | `PI_MEMORY_NO_SEARCH` | `1` | unset | Skip the automatic per-prompt search in `per-turn` mode. |
+| `PI_MEMORY_NO_PROJECT_TRIGGERS` | `1` | unset | Never inject project memory files, even when a trigger matches. |
 | `PI_MEMORY_EXIT_SUMMARY` | `0`, `off`, `false`, `no` | unset (enabled) | Write an exit summary on real quit. |
 | `PI_MEMORY_EXIT_SUMMARY_MODEL` | `provider/model-id` | unset (session model) | Model for the exit summary. |
 | `PI_MEMORY_EXIT_SUMMARY_REASONING_EFFORT` | `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `none`, `off` | `low` | Reasoning effort for that call. |

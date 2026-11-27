@@ -32,15 +32,18 @@ import {
 	EXIT_SUMMARY_SYSTEM_PROMPT,
 	ensureDirs,
 	fileMtime,
+	formatProjectMemoryBlock,
 	looksLikeSecret,
 	MEMORY_DIR,
 	MEMORY_FILE,
+	matchProjectTriggers,
 	nowTimestamp,
 	PROJECT_MEMORY_MAX_CHARS,
 	PROJECT_MEMORY_SEPARATOR_CHARS,
 	parseScratchpad,
 	readFileSafe,
 	readJsonSidecar,
+	readProjectTriggers,
 	SCRATCHPAD_FILE,
 	shortSessionId,
 	splitAuditBlocks,
@@ -1524,11 +1527,36 @@ export function _resetMemorySnapshot() {
 	snapshotDirty = false;
 }
 
+/** Projects already injected in this session. */
+const injectedProjects = new Set<string>();
+
+/**
+ * Build the project-memory block for a prompt.
+ *
+ * Project facts live in per-project memory files and are not part of the
+ * always-injected context. When the user names a project, the matching files
+ * are read and injected once as a session message, so the KV-cache-stable
+ * system prompt stays untouched.
+ */
+function projectMemoryBlockForPrompt(prompt: string): string {
+	if (!prompt.trim()) return "";
+	if (process.env.PI_MEMORY_NO_PROJECT_TRIGGERS === "1") return "";
+	const triggers = readProjectTriggers();
+	if (triggers.length === 0) return "";
+	const matched = matchProjectTriggers(prompt, triggers).filter((t) => !injectedProjects.has(t.name));
+	if (matched.length === 0) return "";
+	const block = formatProjectMemoryBlock(matched);
+	if (!block.trim()) return "";
+	for (const trigger of matched) injectedProjects.add(trigger.name);
+	return block;
+}
+
 /** Every pi lifecycle hook: start, shutdown, input, injection, compaction. */
 export function registerLifecycleHooks(pi: ExtensionAPI) {
 	// --- session_start: detect qmd, auto-setup collection ---
 	pi.on("session_start", async (_event, ctx) => {
 		exitSummaryReason = null;
+		injectedProjects.clear();
 		// Relative paths inside memory entries resolve against the project, so the
 		// stale-path check needs the live cwd and a cold existence cache.
 		_setAuditCwd(ctx.cwd);
@@ -1639,6 +1667,8 @@ export function registerLifecycleHooks(pi: ExtensionAPI) {
 	// --- Inject memory context before every agent turn ---
 	pi.on("before_agent_start", async (event, _ctx) => {
 		const mode = getSnapshotMode();
+		const headerLines: string[] = [];
+		const projectBlock = projectMemoryBlockForPrompt(event.prompt ?? "");
 
 		let memoryContext: string;
 		let snapshotCaveat = "";
@@ -1679,12 +1709,16 @@ export function registerLifecycleHooks(pi: ExtensionAPI) {
 						"for the authoritative latest state; anything written this session is in tool-call history.";
 		}
 
-		if (!memoryContext) return;
-
-		const headerLines: string[] = [];
-
 		if (!memoryContext) {
-			return { systemPrompt: `${event.systemPrompt}\n${headerLines.join("\n")}` };
+			const projectOnly = projectMemoryBlockForPrompt(event.prompt ?? "");
+			if (!projectOnly) return;
+			return {
+				message: {
+					customType: "waystone-project-memory",
+					content: projectOnly,
+					display: false,
+				},
+			};
 		}
 
 		headerLines.unshift("\n\n## Memory");
@@ -1704,6 +1738,9 @@ export function registerLifecycleHooks(pi: ExtensionAPI) {
 
 		return {
 			systemPrompt: event.systemPrompt + headerLines.join("\n"),
+			...(projectBlock
+				? { message: { customType: "waystone-project-memory", content: projectBlock, display: false } }
+				: {}),
 		};
 	});
 
