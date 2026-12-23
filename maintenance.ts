@@ -21,6 +21,7 @@ import {
 import {
 	_onBaseDirChange,
 	AUDIT_DIR,
+	type AuditBlock,
 	appendStamped,
 	buildMemoryContext,
 	buildPreview,
@@ -33,6 +34,8 @@ import {
 	ensureDirs,
 	fileMtime,
 	formatProjectMemoryBlock,
+	INBOX_DIR,
+	inboxPath,
 	looksLikeSecret,
 	MEMORY_DIR,
 	MEMORY_FILE,
@@ -51,6 +54,7 @@ import {
 	truncateText,
 	withMemoryLock,
 	writeJsonSidecar,
+	yesterdayStr,
 } from "./memory-core.js";
 import {
 	cancelQmdUpdate,
@@ -67,6 +71,9 @@ import {
 } from "./search.js";
 
 type ExitSummaryReason = "ctrl+d" | "slash-quit" | "session-end";
+
+/** How many daily inbox files to keep. Older ones are pruned on shutdown. */
+const INBOX_KEEP_FILES = 30;
 
 interface ExitSummaryResult {
 	summary: string | null;
@@ -126,6 +133,16 @@ function formatExitSummaryEntry(
 ): string {
 	const header = `## Session Summary (auto, exit: ${formatExitSummaryReason(reason)})`;
 	return [`<!-- ${timestamp} [${sessionId}] -->`, header, "", summary.trim()].join("\n");
+}
+
+/** Append one entry to the day's inbox file and return its path. */
+export function appendInboxEntry(date: string, entry: string): string {
+	ensureDirs();
+	const filePath = inboxPath(date);
+	const existing = readFileSafe(filePath) ?? "";
+	const separator = existing.trim() ? "\n\n" : "";
+	fs.writeFileSync(filePath, existing + separator + entry, "utf-8");
+	return filePath;
 }
 
 function getSessionBranch(ctx: ExtensionContext): SessionEntry[] | null {
@@ -587,6 +604,9 @@ export function readLedger(): Ledger {
 			injections: typeof parsed.injections === "number" ? parsed.injections : 0,
 			injectedChars: typeof parsed.injectedChars === "number" ? parsed.injectedChars : 0,
 			entries: entries as Record<string, LedgerEntry>,
+			truncatedSources: Array.isArray(parsed.truncatedSources)
+				? parsed.truncatedSources.filter((s): s is string => typeof s === "string")
+				: [],
 		};
 	} catch {
 		ledgerCache = emptyLedger();
@@ -816,6 +836,110 @@ export interface AuditRow {
 	missing: string[];
 	/** True when the entry is part of what the injection reads. */
 	eligible: boolean;
+}
+
+/**
+ * Whether an entry on disk is inside the part of memory that is injected.
+ *
+ * Only today's and yesterday's daily log, the open scratchpad items and the
+ * long-term file reach the model. An entry in an older daily log was never
+ * injected, so counting it as "never injected" would be wrong.
+ */
+export function isInInjectionScope(
+	src: string,
+	block: AuditBlock,
+	scope: { today: string; yesterday: string },
+): boolean {
+	if (src === "MEMORY.md") return true;
+	if (src === "project/MEMORY.md") return projectTrusted;
+	if (src === "SCRATCHPAD.md") return block.body.includes("- [ ]");
+	if (src.startsWith("daily/")) {
+		const date = src.slice("daily/".length).replace(/\.md$/, "");
+		return date === scope.today || date === scope.yesterday;
+	}
+	return false;
+}
+
+export function scanAllMemoryBlocks(cwd?: string): { src: string; blocks: AuditBlock[] }[] {
+	const groups: { src: string; blocks: AuditBlock[] }[] = [];
+
+	// Project tier first: it is the most specific, so it reads first.
+	if (cwd) {
+		const projectContent = readFileSafe(projectMemoryFile(cwd));
+		if (projectContent?.trim()) {
+			groups.push({ src: "project/MEMORY.md", blocks: splitAuditBlocks(projectContent, "project/MEMORY.md") });
+		}
+	}
+
+	const longTerm = readFileSafe(MEMORY_FILE);
+	if (longTerm?.trim()) groups.push({ src: "MEMORY.md", blocks: splitAuditBlocks(longTerm, "MEMORY.md") });
+
+	const scratchpad = readFileSafe(SCRATCHPAD_FILE);
+	if (scratchpad?.trim()) groups.push({ src: "SCRATCHPAD.md", blocks: splitAuditBlocks(scratchpad, "SCRATCHPAD.md") });
+
+	let dailyFiles: string[] = [];
+	try {
+		dailyFiles = fs
+			.readdirSync(DAILY_DIR)
+			.filter((f) => f.endsWith(".md"))
+			.sort();
+	} catch {
+		dailyFiles = [];
+	}
+	for (const file of dailyFiles) {
+		const content = readFileSafe(path.join(DAILY_DIR, file));
+		if (content?.trim()) groups.push({ src: `daily/${file}`, blocks: splitAuditBlocks(content, `daily/${file}`) });
+	}
+
+	return groups;
+}
+
+export function collectAuditRows(cwd: string): AuditRow[] {
+	const ledger = readLedger();
+	const rows: AuditRow[] = [];
+	const scope = { today: todayStr(), yesterday: yesterdayStr() };
+	for (const group of scanAllMemoryBlocks(cwd)) {
+		for (const block of group.blocks) {
+			const entry = ledger.entries[block.key];
+			rows.push({
+				key: block.key,
+				src: group.src,
+				body: block.body,
+				stamp: block.stamp,
+				injections: entry?.n ?? 0,
+				first: entry?.first,
+				last: entry?.last,
+				missing: missingPathsIn(block.body, cwd),
+				eligible: isInInjectionScope(group.src, block, scope),
+			});
+		}
+	}
+	return rows;
+}
+
+/**
+ * One-line health notice for session_start. Empty when nothing is wrong or
+ * the ledger has never recorded an injection, so a fresh install stays quiet.
+ * Covers only what a user can act on: stale paths, entries cut by the budget,
+ * and in-scope entries that never reached the model.
+ */
+export function startupAuditNotice(cwd: string, env: Record<string, string | undefined> = process.env): string {
+	if (env.PI_MEMORY_NO_STARTUP_AUDIT === "1") return "";
+	if (!auditEnabled()) return "";
+	const ledger = readLedger();
+	if (ledger.injections === 0) return "";
+	const superseded = new Set(Object.keys(activeSupersedes()));
+	const rows = collectAuditRows(cwd).filter((r) => r.eligible && !superseded.has(r.key));
+	const cutSources = ledger.truncatedSources ?? [];
+	const stale = rows.filter((r) => r.missing.length > 0);
+	const cut = rows.filter((r) => r.injections === 0 && cutSources.includes(r.src));
+	const never = rows.filter((r) => r.injections === 0 && !cutSources.includes(r.src));
+	const parts: string[] = [];
+	if (never.length > 0) parts.push(`${never.length} never injected`);
+	if (stale.length > 0) parts.push(`${stale.length} point to a missing file`);
+	if (cutSources.length > 0) parts.push(`${cutSources.length} source(s) cut by the budget (${cut.length} entries)`);
+	if (parts.length === 0) return "";
+	return `waystone startup check: ${parts.join(", ")}. Run /audit for details.`;
 }
 
 export function findConflictCandidates(rows: AuditRow[]): [AuditRow, AuditRow][] {
@@ -1394,6 +1518,7 @@ function sourceFromLabel(label: string): string {
 	if (label.includes("Project memory")) return "project/MEMORY.md";
 	if (label.includes("MEMORY.md")) return "MEMORY.md";
 	if (label.includes("Knowledge index")) return "knowledge-index";
+	if (label.includes("Inbox")) return "inbox";
 	if (label.includes("auto-retrieved")) return "search";
 	const daily = label.match(/Daily log:\s*(\d{4}-\d{2}-\d{2})/);
 	if (daily) return `daily/${daily[1]}.md`;
@@ -1439,7 +1564,7 @@ export function auditContext(context: string, cwd: string): string {
 				if (!ledger.truncatedSources) ledger.truncatedSources = [];
 				const sources = ledger.truncatedSources;
 				if (!sources.includes(src)) sources.push(src);
-			} else if (src !== "knowledge-index") {
+			} else if (src !== "knowledge-index" && src !== "inbox") {
 				for (const b of blocks) {
 					if (!b.body) continue;
 					const existing = ledger.entries[b.key];
@@ -1494,6 +1619,8 @@ let memorySnapshot: string | null = null;
 let snapshotTakenAt: string | null = null;
 let snapshotTakenOnDate: string | null = null;
 let snapshotReason: string | null = null;
+/** One-shot health notice from session_start, delivered on the first turn. */
+let pendingStartupNotice: string | null = null;
 export let snapshotDirty = false;
 
 /** Mark the cached injected context stale; the next session rebuilds it. */
@@ -1525,6 +1652,7 @@ export function _resetMemorySnapshot() {
 	snapshotTakenOnDate = null;
 	snapshotReason = null;
 	snapshotDirty = false;
+	pendingStartupNotice = null;
 }
 
 /** Projects already injected in this session. */
@@ -1561,6 +1689,7 @@ export function registerLifecycleHooks(pi: ExtensionAPI) {
 		// stale-path check needs the live cwd and a cold existence cache.
 		_setAuditCwd(ctx.cwd);
 		_setProjectTrust(ctx.isProjectTrusted());
+		pendingStartupNotice = startupAuditNotice(ctx.cwd);
 		if (terminalInputUnsubscribe) {
 			terminalInputUnsubscribe();
 			terminalInputUnsubscribe = null;
@@ -1642,10 +1771,10 @@ export function registerLifecycleHooks(pi: ExtensionAPI) {
 					const sid = shortSessionId(ctx.sessionManager.getSessionId());
 					const ts = nowTimestamp();
 					const entry = formatExitSummaryEntry(summary, reason, sid, ts);
-					const filePath = dailyPath(todayStr());
-					const existing = readFileSafe(filePath) ?? "";
-					const separator = existing.trim() ? "\n\n" : "";
-					fs.writeFileSync(filePath, existing + separator + entry, "utf-8");
+					// The inbox, not the daily log: the candidate is reviewed and filed
+					// later, so an unfiltered summary never sits in the injected context.
+					appendInboxEntry(todayStr(), entry);
+					pruneOldFiles(INBOX_DIR, "", INBOX_KEEP_FILES);
 					await ensureQmdAvailableForUpdate();
 					await runQmdUpdateNow();
 				}
@@ -1668,7 +1797,11 @@ export function registerLifecycleHooks(pi: ExtensionAPI) {
 	pi.on("before_agent_start", async (event, _ctx) => {
 		const mode = getSnapshotMode();
 		const headerLines: string[] = [];
+		const notice = pendingStartupNotice;
+		pendingStartupNotice = null;
 		const projectBlock = projectMemoryBlockForPrompt(event.prompt ?? "");
+		const messageContent = [notice, projectBlock].filter(Boolean).join("\n\n");
+		const messageType = projectBlock ? "waystone-project-memory" : "waystone-startup-notice";
 
 		let memoryContext: string;
 		let snapshotCaveat = "";
@@ -1710,12 +1843,11 @@ export function registerLifecycleHooks(pi: ExtensionAPI) {
 		}
 
 		if (!memoryContext) {
-			const projectOnly = projectMemoryBlockForPrompt(event.prompt ?? "");
-			if (!projectOnly) return;
+			if (!messageContent) return;
 			return {
 				message: {
-					customType: "waystone-project-memory",
-					content: projectOnly,
+					customType: messageType,
+					content: messageContent,
 					display: false,
 				},
 			};
@@ -1738,9 +1870,7 @@ export function registerLifecycleHooks(pi: ExtensionAPI) {
 
 		return {
 			systemPrompt: event.systemPrompt + headerLines.join("\n"),
-			...(projectBlock
-				? { message: { customType: "waystone-project-memory", content: projectBlock, display: false } }
-				: {}),
+			...(messageContent ? { message: { customType: messageType, content: messageContent, display: false } } : {}),
 		};
 	});
 

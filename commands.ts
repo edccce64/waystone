@@ -14,6 +14,7 @@ import {
 	AUDIT_MAX_REPORT_FILES,
 	activeSupersedes,
 	clearSidecar,
+	collectAuditRows,
 	collectSeedMessages,
 	commitSeedResult,
 	extractAllBatches,
@@ -25,11 +26,9 @@ import {
 	handleJobSubcommand,
 	isExitSummaryEnabled,
 	markSnapshotDirty,
-	missingPathsIn,
 	notifySafe,
 	parseDaysArg,
 	projectMemoryFile,
-	projectTrusted,
 	pruneOldFiles,
 	readLedger,
 	refreshMemorySnapshot,
@@ -47,7 +46,6 @@ import {
 import type { MemoryTarget } from "./memory-core.js";
 import {
 	AUDIT_DIR,
-	type AuditBlock,
 	auditKey,
 	buildPreview,
 	DAILY_DIR,
@@ -55,6 +53,7 @@ import {
 	ensureDirs,
 	forgetBlocks,
 	formatPreviewBlock,
+	INBOX_DIR,
 	isReservedFileName,
 	isValidDailyDate,
 	KNOWLEDGE_FILE_MAX_CHARS,
@@ -73,7 +72,6 @@ import {
 	scratchpadToggle,
 	serializeScratchpad,
 	shortSessionId,
-	splitAuditBlocks,
 	stampReuseCondition,
 	TOPICS_DIR,
 	TRANSCRIPTS_DIR,
@@ -83,7 +81,6 @@ import {
 	WIKI_DIR,
 	withMemoryLock,
 	writeRecoveryRecord,
-	yesterdayStr,
 } from "./memory-core.js";
 import {
 	checkCollection,
@@ -209,84 +206,9 @@ async function runSeed(args: string, ctx: ExtensionCommandContext): Promise<void
 
 // --- report ----------------------------------------------------------------
 
-/**
- * Whether an entry on disk is inside the part of memory that is injected.
- *
- * Only today's and yesterday's daily log, the open scratchpad items and the
- * long-term file reach the model. An entry in an older daily log was never
- * injected, so counting it as "never injected" would be wrong.
- */
-function isInInjectionScope(src: string, block: AuditBlock, scope: { today: string; yesterday: string }): boolean {
-	if (src === "MEMORY.md") return true;
-	if (src === "project/MEMORY.md") return projectTrusted;
-	if (src === "SCRATCHPAD.md") return block.body.includes("- [ ]");
-	if (src.startsWith("daily/")) {
-		const date = src.slice("daily/".length).replace(/\.md$/, "");
-		return date === scope.today || date === scope.yesterday;
-	}
-	return false;
-}
-
-function scanAllMemoryBlocks(cwd?: string): { src: string; blocks: AuditBlock[] }[] {
-	const groups: { src: string; blocks: AuditBlock[] }[] = [];
-
-	// Project tier first: it is the most specific, so it reads first.
-	if (cwd) {
-		const projectContent = readFileSafe(projectMemoryFile(cwd));
-		if (projectContent?.trim()) {
-			groups.push({ src: "project/MEMORY.md", blocks: splitAuditBlocks(projectContent, "project/MEMORY.md") });
-		}
-	}
-
-	const longTerm = readFileSafe(MEMORY_FILE);
-	if (longTerm?.trim()) groups.push({ src: "MEMORY.md", blocks: splitAuditBlocks(longTerm, "MEMORY.md") });
-
-	const scratchpad = readFileSafe(SCRATCHPAD_FILE);
-	if (scratchpad?.trim()) groups.push({ src: "SCRATCHPAD.md", blocks: splitAuditBlocks(scratchpad, "SCRATCHPAD.md") });
-
-	let dailyFiles: string[] = [];
-	try {
-		dailyFiles = fs
-			.readdirSync(DAILY_DIR)
-			.filter((f) => f.endsWith(".md"))
-			.sort();
-	} catch {
-		dailyFiles = [];
-	}
-	for (const file of dailyFiles) {
-		const content = readFileSafe(path.join(DAILY_DIR, file));
-		if (content?.trim()) groups.push({ src: `daily/${file}`, blocks: splitAuditBlocks(content, `daily/${file}`) });
-	}
-
-	return groups;
-}
-
 function oneLine(text: string, max = 120): string {
 	const flat = text.replace(/\s+/g, " ").trim();
 	return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
-}
-
-export function collectAuditRows(cwd: string): AuditRow[] {
-	const ledger = readLedger();
-	const rows: AuditRow[] = [];
-	const scope = { today: todayStr(), yesterday: yesterdayStr() };
-	for (const group of scanAllMemoryBlocks(cwd)) {
-		for (const block of group.blocks) {
-			const entry = ledger.entries[block.key];
-			rows.push({
-				key: block.key,
-				src: group.src,
-				body: block.body,
-				stamp: block.stamp,
-				injections: entry?.n ?? 0,
-				first: entry?.first,
-				last: entry?.last,
-				missing: missingPathsIn(block.body, cwd),
-				eligible: isInInjectionScope(group.src, block, scope),
-			});
-		}
-	}
-	return rows;
 }
 
 export function buildAuditReport(cwd: string): { markdown: string; summary: string } {
@@ -1066,10 +988,11 @@ export function registerTools(pi: ExtensionAPI) {
 			"- 'wiki': List wiki pages, or read one. Pass name (without .md).",
 			"- 'topics': List topic notes, or read one. Pass name (without .md).",
 			"- 'transcripts': List exported session digests, or read one. Pass name (without .md).",
+			"- 'inbox': List or read auto session summaries waiting to be filed. Pass name (without .md) to read one, then delete the file after filing.",
 		].join("\n"),
 		parameters: Type.Object({
 			target: StringEnum(
-				["long_term", "project", "scratchpad", "daily", "list", "wiki", "topics", "transcripts"] as const,
+				["long_term", "project", "scratchpad", "daily", "list", "wiki", "topics", "transcripts", "inbox"] as const,
 				{
 					description: "What to read",
 				},
@@ -1081,7 +1004,7 @@ export function registerTools(pi: ExtensionAPI) {
 			),
 			name: Type.Optional(
 				Type.String({
-					description: "File name without .md for the 'wiki', 'topics' and 'transcripts' targets.",
+					description: "File name without .md for the 'wiki', 'topics', 'transcripts' and 'inbox' targets.",
 				}),
 			),
 		}),
@@ -1089,9 +1012,23 @@ export function registerTools(pi: ExtensionAPI) {
 			ensureDirs();
 			const { target, date, name } = params;
 
-			if (target === "wiki" || target === "topics" || target === "transcripts") {
-				const dir = target === "wiki" ? WIKI_DIR : target === "topics" ? TOPICS_DIR : TRANSCRIPTS_DIR;
-				const label = target === "wiki" ? "Wiki pages" : target === "topics" ? "Topic notes" : "Session digests";
+			if (target === "wiki" || target === "topics" || target === "transcripts" || target === "inbox") {
+				const dir =
+					target === "wiki"
+						? WIKI_DIR
+						: target === "topics"
+							? TOPICS_DIR
+							: target === "transcripts"
+								? TRANSCRIPTS_DIR
+								: INBOX_DIR;
+				const label =
+					target === "wiki"
+						? "Wiki pages"
+						: target === "topics"
+							? "Topic notes"
+							: target === "transcripts"
+								? "Session digests"
+								: "Inbox summaries";
 				if (name?.trim()) {
 					const file = path.join(dir, `${name.trim().replace(/[^\w一-龥.-]+/g, "-")}.md`);
 					const content = readFileSafe(file);

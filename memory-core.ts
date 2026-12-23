@@ -33,6 +33,7 @@ export let MEMORY_DIR = resolveMemoryDir();
 export let MEMORY_FILE = path.join(MEMORY_DIR, "MEMORY.md");
 export let SCRATCHPAD_FILE = path.join(MEMORY_DIR, "SCRATCHPAD.md");
 export let DAILY_DIR = path.join(MEMORY_DIR, "daily");
+export let INBOX_DIR = path.join(MEMORY_DIR, "inbox");
 let RECOVERY_DIR = path.join(MEMORY_DIR, "recovery");
 export let AUDIT_DIR = path.join(MEMORY_DIR, ".audit");
 export let WIKI_DIR = path.join(MEMORY_DIR, "wiki");
@@ -56,6 +57,7 @@ export function _setBaseDir(baseDir: string) {
 	MEMORY_FILE = path.join(baseDir, "MEMORY.md");
 	SCRATCHPAD_FILE = path.join(baseDir, "SCRATCHPAD.md");
 	DAILY_DIR = path.join(baseDir, "daily");
+	INBOX_DIR = path.join(baseDir, "inbox");
 	RECOVERY_DIR = path.join(baseDir, "recovery");
 	AUDIT_DIR = path.join(baseDir, ".audit");
 	WIKI_DIR = path.join(baseDir, "wiki");
@@ -76,6 +78,7 @@ export function _resetBaseDir() {
 export function ensureDirs() {
 	fs.mkdirSync(MEMORY_DIR, { recursive: true });
 	fs.mkdirSync(DAILY_DIR, { recursive: true });
+	fs.mkdirSync(INBOX_DIR, { recursive: true });
 	fs.mkdirSync(RECOVERY_DIR, { recursive: true });
 	fs.mkdirSync(WIKI_DIR, { recursive: true });
 	fs.mkdirSync(TOPICS_DIR, { recursive: true });
@@ -166,6 +169,31 @@ export function dailyPath(date: string): string {
 	return path.join(DAILY_DIR, `${date}.md`);
 }
 
+/**
+ * Session summaries written on shutdown land here, not in the daily log.
+ * The daily log is injected every session; an unfiltered summary there grew
+ * the injected context and buried real conclusions. The inbox is read on
+ * demand and cleared once the agent has filed what matters.
+ */
+export function inboxPath(date: string): string {
+	if (!isValidDailyDate(date)) {
+		throw new Error(`Invalid inbox date: ${date}. Expected YYYY-MM-DD.`);
+	}
+	return path.join(INBOX_DIR, `${date}.md`);
+}
+
+/** File names (with .md) waiting in the inbox, oldest first. */
+export function listInboxFiles(): string[] {
+	try {
+		return fs
+			.readdirSync(INBOX_DIR)
+			.filter((f) => f.endsWith(".md") && isValidDailyDate(f.replace(/\.md$/, "")))
+			.sort();
+	} catch {
+		return [];
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Limits + preview helpers
 // ---------------------------------------------------------------------------
@@ -186,6 +214,8 @@ export const CONTEXT_MAX_CHARS = 16_000;
 /** Navigation layer: one line per wiki page and topic note. Bodies stay on disk. */
 const CONTEXT_KNOWLEDGE_MAX_CHARS = 2_000;
 const CONTEXT_KNOWLEDGE_MAX_LINES = 60;
+const CONTEXT_INBOX_MAX_CHARS = 1_000;
+const CONTEXT_INBOX_MAX_LINES = 20;
 
 /** Project-tier memory is injected ahead of the global tier, so it gets a smaller budget. */
 export const PROJECT_MEMORY_MAX_CHARS = 3_000;
@@ -580,6 +610,21 @@ export function buildMemoryContext(searchResults?: string, reserveChars = 0): st
 			);
 			if (section) sections.push(section);
 		}
+	}
+
+	const inboxFiles = listInboxFiles();
+	if (inboxFiles.length > 0) {
+		const lines = inboxFiles.map(
+			(f) => `- ${f} (read with memory_read target: 'inbox', name: '${f.replace(/\.md$/, "")}')`,
+		);
+		const section = formatContextSection(
+			"## Inbox (auto session summaries not yet filed — read, file what matters with memory_write, then delete the file)",
+			lines.join("\n"),
+			"start",
+			CONTEXT_INBOX_MAX_LINES,
+			CONTEXT_INBOX_MAX_CHARS,
+		);
+		if (section) sections.push(section);
 	}
 
 	const today = todayStr();
