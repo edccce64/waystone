@@ -1,6 +1,6 @@
 {
 	"name": "waystone",
-	"version": "0.5.0",
+	"version": "0.6.0",
 	"description": "Memory for the pi coding agent: plain-markdown memory, a hard context budget, KV-cache-stable injection and an audit trail, with qmd-backed search",
 	"main": "index.ts",
 	"type": "module",
