@@ -1,11 +1,23 @@
-# Waystone
+<div align="center">
 
-[English](README.md) · [简体中文](README.zh-CN.md)
+<img src="docs/assets/cover.png" alt="Waystone：山口星空下的石碑，碑上箭头符文透出暖光" width="1200" />
+
+# Waystone
 
 **为 [pi](https://github.com/earendil-works/pi) 编码智能体准备的记忆：把上下文窗口当成一份预算，而不是堆放杂物的仓库。**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![tests](https://img.shields.io/badge/tests-197%20unit%20%2B%2069%20checks-brightgreen.svg)](#测试)
+
+[English](README.md) · [简体中文](README.zh-CN.md)
+
+[为什么选 Waystone](#为什么选-waystone) · [安装](#安装) · [命令](#命令) · [工具](#工具) · [工作原理](#工作原理) · [审计](#审计)
+
+<code>pi install .</code>
+
+</div>
+
+---
 
 Waystone 给编码智能体一份能跨会话存活的记忆——决策、偏好、约定、每日笔记、便签（scratchpad）——并且硬性限制到底有多少内容会进入 system prompt。所有内容都是磁盘上的普通 markdown：没有数据库、没有向量库、没有要运行的服务。装上 [qmd](https://github.com/tobi/qmd) 之后，它还能对智能体写下过的所有内容做关键词、语义和混合检索。
 

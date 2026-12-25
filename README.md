@@ -1,11 +1,23 @@
-# Waystone
+<div align="center">
 
-[English](README.md) · [简体中文](README.zh-CN.md)
+<img src="docs/assets/cover.png" alt="Waystone：山口星空下的石碑，碑上箭头符文透出暖光" width="1200" />
+
+# Waystone
 
 **Memory for the [pi](https://github.com/earendil-works/pi) coding agent that treats the context window as a budget, not a dumping ground.**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![tests](https://img.shields.io/badge/tests-197%20unit%20%2B%2069%20checks-brightgreen.svg)](#testing)
+
+[English](README.md) · [简体中文](README.zh-CN.md)
+
+[Why Waystone](#why-waystone) · [Install](#install) · [Commands](#commands) · [Tools](#tools) · [How it works](#how-it-works) · [Audit](#audit)
+
+<code>pi install .</code>
+
+</div>
+
+---
 
 Waystone gives a coding agent a memory that survives sessions — decisions, preferences, conventions, daily notes, a scratchpad — and puts a hard cap on how much of it ever reaches the system prompt. Everything is plain markdown on disk: no database, no vector store, no service to run. With [qmd](https://github.com/tobi/qmd) installed it also gets keyword, semantic and hybrid search across everything the agent has ever written down.
 
