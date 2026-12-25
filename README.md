@@ -13,7 +13,7 @@
 
 [Why Waystone](#why-waystone) · [Install](#install) · [Commands](#commands) · [Tools](#tools) · [How it works](#how-it-works) · [Audit](#audit)
 
-<code>pi install .</code>
+<code>git clone https://github.com/edccce64/waystone.git &amp;&amp; cd waystone &amp;&amp; pi install .</code>
 
 </div>
 

@@ -13,7 +13,7 @@
 
 [为什么选 Waystone](#为什么选-waystone) · [安装](#安装) · [命令](#命令) · [工具](#工具) · [工作原理](#工作原理) · [审计](#审计)
 
-<code>pi install .</code>
+<code>git clone https://github.com/edccce64/waystone.git &amp;&amp; cd waystone &amp;&amp; pi install .</code>
 
 </div>
 
